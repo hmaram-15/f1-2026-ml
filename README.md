@@ -82,6 +82,7 @@ tire_analysis.py     # Model 01 — tire degradation
 race_model.py        # Model 02 — podium prediction
 team_form.py         # Rolling team-form feature (shared by training and API)
 jolpica.py           # Jolpica API client (timeouts, pagination limit, rate-limit retry)
+evaluate.py          # Holdout metrics and baselines -> metrics.txt, metrics.json
 app.py               # Flask API
 requirements.txt
 ```

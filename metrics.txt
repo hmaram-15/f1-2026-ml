@@ -1,0 +1,12 @@
+PODIUM MODEL  (chronological holdout)
+  train rounds 2-18 (368 rows), test rounds 19-23 (107 rows)
+  podium rate in test set: 14.0%
+                               accuracy precision  recall     F1  PR-AUC
+  XGBoost [grid,gap,form,champ]    0.879     0.583   0.467  0.519   0.648
+  baseline: always no podium      0.860     0.000   0.000  0.000   0.140
+  baseline: podium if grid<=3     0.832     0.400   0.400  0.400   0.503
+
+TIRE MODEL  (race-grouped holdout)
+  races: 9, clean laps: 6144
+  test races: Austrian Grand Prix, Miami Grand Prix
+  MAE: 0.838 s   (baseline, predict training mean: 1.158 s)

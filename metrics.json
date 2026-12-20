@@ -1,0 +1,68 @@
+{
+  "podium": {
+    "train_rounds": [
+      2,
+      18
+    ],
+    "test_rounds": [
+      19,
+      23
+    ],
+    "train_rows": 368,
+    "test_rows": 107,
+    "test_podium_rate": 0.14018691588785046,
+    "model": {
+      "accuracy": 0.8785046728971962,
+      "precision": 0.5833333333333334,
+      "recall": 0.4666666666666667,
+      "f1": 0.5185185185185185,
+      "pr_auc": 0.6484961518294852
+    },
+    "baseline_always_no_podium": {
+      "accuracy": 0.8598130841121495,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "pr_auc": 0.14018691588785046
+    },
+    "baseline_grid_top3": {
+      "accuracy": 0.8317757009345794,
+      "precision": 0.4,
+      "recall": 0.4,
+      "f1": 0.4,
+      "pr_auc": 0.5033248945147679
+    }
+  },
+  "tire": {
+    "races": 9,
+    "race_names": [
+      "Australian Grand Prix",
+      "Austrian Grand Prix",
+      "Barcelona Grand Prix",
+      "British Grand Prix",
+      "Canadian Grand Prix",
+      "Chinese Grand Prix",
+      "Japanese Grand Prix",
+      "Miami Grand Prix",
+      "Monaco Grand Prix"
+    ],
+    "clean_laps": 6144,
+    "test_races": [
+      "Austrian Grand Prix",
+      "Miami Grand Prix"
+    ],
+    "mae_s": 0.8379046691632493,
+    "baseline_train_mean_mae_s": 1.1579591764248274,
+    "fuel_coef_s_per_lap": {
+      "Australian Grand Prix": -0.0461,
+      "Austrian Grand Prix": -0.0361,
+      "Barcelona Grand Prix": -0.0622,
+      "British Grand Prix": -0.0548,
+      "Canadian Grand Prix": -0.032,
+      "Chinese Grand Prix": -0.0606,
+      "Japanese Grand Prix": -0.0427,
+      "Miami Grand Prix": -0.0255,
+      "Monaco Grand Prix": -0.0164
+    }
+  }
+}
