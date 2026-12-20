@@ -83,6 +83,8 @@ race_model.py        # Model 02 — podium prediction
 team_form.py         # Rolling team-form feature (shared by training and API)
 jolpica.py           # Jolpica API client (timeouts, pagination limit, rate-limit retry)
 evaluate.py          # Holdout metrics and baselines -> metrics.txt, metrics.json
+test_app.py          # API tests (Jolpica and Gemini faked)
+test_features.py     # Team form, chronological split, Jolpica client
 app.py               # Flask API
 requirements.txt
 ```

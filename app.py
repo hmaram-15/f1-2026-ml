@@ -2,6 +2,7 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 import joblib
 import json
+import math
 import numpy as np
 import os
 import time
@@ -74,6 +75,43 @@ def current_team_form():
     return cached('team_form', build)
 
 
+def season_complete(latest_round):
+    """True when the latest completed round is the last one on the calendar."""
+    try:
+        return latest_round >= cached('schedule', lambda: jolpica.scheduled_rounds(SEASON))
+    except Exception:
+        return False
+
+
+class BadParam(ValueError):
+    pass
+
+
+@app.errorhandler(BadParam)
+def bad_param(e):
+    return jsonify({'error': str(e)}), 400
+
+
+def param(name, cast=str, required=True, default=None, minimum=None, maximum=None):
+    """Read a query parameter; raise BadParam (-> 400) if missing or malformed."""
+    raw = request.args.get(name)
+    if raw is None or raw.strip() == '':
+        if required:
+            raise BadParam(f'Missing required parameter: {name}')
+        return default
+    try:
+        value = cast(raw.strip())
+    except (TypeError, ValueError):
+        raise BadParam(f'Invalid value for {name}: {raw!r}')
+    if isinstance(value, float) and not math.isfinite(value):
+        raise BadParam(f'Invalid value for {name}: {raw!r}')
+    if minimum is not None and value < minimum:
+        raise BadParam(f'{name} must be at least {minimum}')
+    if maximum is not None and value > maximum:
+        raise BadParam(f'{name} must be at most {maximum}')
+    return value
+
+
 def fetch_race_context():
     """Fetch current championship standings and latest race results from Jolpica"""
     try:
@@ -112,8 +150,13 @@ def fetch_race_context():
             for r in all_results
         ])
 
+        if season_complete(latest_round):
+            heading = f"Final 2026 F1 Championship standings (season complete, {latest_round} rounds):"
+        else:
+            heading = f"Current 2026 F1 Championship (after Round {latest_round}):"
+
         context = f"""
-Current 2026 F1 Championship (after Round {latest_round}):
+{heading}
 
 **Full Driver Standings:**
 {standings_str}
@@ -127,36 +170,20 @@ Current 2026 F1 Championship (after Round {latest_round}):
 
 
 def get_completed_rounds_for_chat():
-    """Ask Jolpica how many 2026 races have results so far."""
-    rounds = set()
-    offset = 0
-    limit = 100
-    
-    while True:
-        url = f"{JOLPICA_BASE}/2026/results.json?limit={limit}&offset={offset}"
-        response = requests.get(url)
-        data = response.json()
-        
-        races = data['MRData']['RaceTable']['Races']
-        for r in races:
-            rounds.add(int(r['round']))
-        
-        total = int(data['MRData']['total'])
-        offset += limit
-        
-        if offset >= total:
-            break
-    
-    return sorted(rounds)
+    """Rounds of 2026 with results. Uses the cached, time-limited season fetch."""
+    results = season_results()
+    if results.empty:
+        return []
+    return sorted(int(r) for r in results['round'].unique())
 
 
 @app.route('/predict', methods=['GET'])
 def predict():
-    driver = request.args.get('driver')
-    grid = int(request.args.get('grid'))
-    gap = float(request.args.get('gap'))
-    constructor = request.args.get('constructor', '')
-    champ = int(request.args.get('champ'))
+    driver = param('driver', required=False)
+    grid = param('grid', int, minimum=1, maximum=30)
+    gap = param('gap', float, minimum=0)
+    constructor = param('constructor')
+    champ = param('champ', int, minimum=1)
 
     try:
         form, lookup = current_team_form()
@@ -185,10 +212,10 @@ def predict():
 
 @app.route('/predict_tire', methods=['GET'])
 def predict_tire():
-    tyre_life = int(request.args.get('tyre_life'))
-    compound = request.args.get('compound', '').upper()
-    race = request.args.get('race')
-    stint = int(request.args.get('stint', 1))
+    tyre_life = param('tyre_life', int, minimum=1)
+    compound = param('compound').upper()
+    race = param('race')
+    stint = param('stint', int, required=False, default=1, minimum=1)
     
     compound_num = compound_map.get(compound, -1)
     race_num = race_map.get(race, -1)
