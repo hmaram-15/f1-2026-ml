@@ -36,8 +36,8 @@ race_map = joblib.load('race_map.pkl')
 compound_map = joblib.load('compound_map.pkl')
 valid_combinations = joblib.load('valid_combinations.pkl')
 
-# Max reliable TyreLife per compound: 95th percentile of the training laps,
-# written by tire_analysis.py. Compounds absent from it have no reliable data.
+# Max reliable TyreLife per circuit and compound: 95th percentile of the
+# training laps, written by tire_analysis.py as {race: {compound: laps}}.
 with open('max_tyre_life.json') as f:
     MAX_TYRE_LIFE = json.load(f)
 
@@ -226,13 +226,13 @@ def predict_tire():
     if (race_num, compound_num) not in valid_combinations:
         return jsonify({'error': f'{compound} has no reliable training data for {race} — try a different compound or race'}), 400
 
-    max_life = MAX_TYRE_LIFE.get(compound, 0)
+    max_life = MAX_TYRE_LIFE.get(race, {}).get(compound, 0)
     if max_life == 0:
-        return jsonify({'error': f'{compound} tires have no reliable 2026 data yet'}), 400
-    
+        return jsonify({'error': f'{compound} tires have no reliable 2026 data for {race}'}), 400
+
     if tyre_life > max_life:
         return jsonify({
-            'error': f'{compound} tires rarely exceed {max_life} laps in 2026 data — prediction would be unreliable extrapolation',
+            'error': f'{compound} tires rarely exceeded {max_life} laps at the {race} — prediction would be unreliable extrapolation',
             'max_reliable_tyre_life': max_life
         }), 400
     

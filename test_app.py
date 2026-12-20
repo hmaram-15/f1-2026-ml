@@ -355,7 +355,7 @@ class PredictTireTests(unittest.TestCase):
         inv_comp = {v: k for k, v in app.compound_map.items()}
         race_num, comp_num = sorted(app.valid_combinations)[0]
         self.race, self.compound = inv_race[race_num], inv_comp[comp_num]
-        self.max_life = app.MAX_TYRE_LIFE[self.compound]
+        self.max_life = app.MAX_TYRE_LIFE[self.race][self.compound]
 
     def get(self, **params):
         base = {'tyre_life': 5, 'compound': self.compound, 'race': self.race, 'stint': 1}
@@ -386,6 +386,28 @@ class PredictTireTests(unittest.TestCase):
         resp = self.get(tyre_life=self.max_life + 1)
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.get_json()['max_reliable_tyre_life'], self.max_life)
+
+    def test_limit_is_per_circuit(self):
+        # Find a compound whose limit differs between two circuits.
+        by_compound = {}
+        for race, limits in app.MAX_TYRE_LIFE.items():
+            for compound, life in limits.items():
+                by_compound.setdefault(compound, []).append((life, race))
+        compound, pairs = next((c, sorted(p)) for c, p in by_compound.items()
+                               if len({life for life, _ in p}) > 1)
+        (short_life, short_race), (long_life, long_race) = pairs[0], pairs[-1]
+        age = short_life + 1
+        self.assertEqual(self.get(compound=compound, race=long_race, tyre_life=age).status_code, 200)
+        resp = self.get(compound=compound, race=short_race, tyre_life=age)
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json()['max_reliable_tyre_life'], short_life)
+        self.assertIn(short_race, resp.get_json()['error'])
+
+    def test_every_valid_pair_has_a_limit(self):
+        inv_race = {v: k for k, v in app.race_map.items()}
+        inv_comp = {v: k for k, v in app.compound_map.items()}
+        for race_num, comp_num in app.valid_combinations:
+            self.assertGreater(app.MAX_TYRE_LIFE[inv_race[race_num]][inv_comp[comp_num]], 1)
 
     def test_unknown_compound_or_race(self):
         for params in [{'compound': 'SUPERSOFT'}, {'race': 'Nowhere Grand Prix'}]:

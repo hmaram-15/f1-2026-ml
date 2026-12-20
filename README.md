@@ -27,7 +27,7 @@ Predicts the fuel-corrected lap time delta from the circuit's fastest lap based 
 
 **Monotonicity check:** before exporting, the script predicts every valid (race, compound) pair across its tyre-life range and refuses to save a model whose delta falls as the tyre ages.
 
-**Valid combinations and tyre-life limits:** The API rejects race/compound pairs with no training data (`valid_combinations.pkl`) and tyre ages above the 95th percentile seen per compound (`max_tyre_life.json`, written by `tire_analysis.py`).
+**Valid combinations and tyre-life limits:** The API rejects race/compound pairs with no training data (`valid_combinations.pkl`) and tyre ages above the 95th percentile seen for that compound at that circuit (`max_tyre_life.json`, written by `tire_analysis.py`).
 
 **Key insight:** Lap times are normalized as deltas from each circuit's fastest lap rather than raw times, which removes circuit-to-circuit variation.
 
@@ -61,7 +61,7 @@ XGBoost binary classifier predicting whether a driver will finish in the top 3.
 
 **Tire data is partial.** Since October 2026 the F1 timing data used by FastF1 requires an F1TV login. The current tire model uses the races available in the local cache (the first part of the season); a full-season retrain is pending. `metrics.txt` records how many races and laps each run used.
 
-**Tire model behaviour.** Lap times are fuel-corrected with a per-race linear estimate, which does not capture traffic at the start of a race, so early-stint deltas can read high. The model is constrained so a tyre never gets faster with age. A large share of the remaining error is pace differences between drivers in the same race, which the features do not describe. The tyre-life limit is set per compound across all circuits, so some circuits allow ages beyond what was observed there; predictions in that range are flat extrapolations.
+**Tire model behaviour.** Lap times are fuel-corrected with a per-race linear estimate, which does not capture traffic at the start of a race, so early-stint deltas can read high. The model is constrained so a tyre never gets faster with age. A large share of the remaining error is pace differences between drivers in the same race, which the features do not describe. The tyre-life limit is set per circuit and compound, so the API does not extrapolate beyond the tyre ages observed at that circuit.
 
 **Team form and the 2027 season.** `team_form` is built from points scored earlier in the same season, so it starts at 0 for every team in round 1 and needs a few rounds to become informative (half-life 3 rounds). For 2027, the options are to carry 2026's final form in as a prior, shrinking it towards equal shares as 2027 rounds arrive, or to start from zero. A 2026 prior will be misleading for any team that changes substantially over the winter, and team names or IDs that change between seasons have to be mapped by hand. The model itself is trained on 2026 only, so it should be retrained once enough 2027 rounds exist.
 

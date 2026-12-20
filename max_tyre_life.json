@@ -1,5 +1,42 @@
 {
-  "HARD": 37,
-  "MEDIUM": 32,
-  "SOFT": 30
+  "Australian Grand Prix": {
+    "HARD": 41,
+    "MEDIUM": 22
+  },
+  "Austrian Grand Prix": {
+    "HARD": 25,
+    "MEDIUM": 22,
+    "SOFT": 15
+  },
+  "Barcelona Grand Prix": {
+    "HARD": 23,
+    "MEDIUM": 15,
+    "SOFT": 12
+  },
+  "British Grand Prix": {
+    "HARD": 23,
+    "MEDIUM": 25
+  },
+  "Canadian Grand Prix": {
+    "MEDIUM": 35,
+    "SOFT": 32
+  },
+  "Chinese Grand Prix": {
+    "HARD": 44,
+    "MEDIUM": 14
+  },
+  "Japanese Grand Prix": {
+    "HARD": 32,
+    "MEDIUM": 20
+  },
+  "Miami Grand Prix": {
+    "HARD": 29,
+    "MEDIUM": 27,
+    "SOFT": 15
+  },
+  "Monaco Grand Prix": {
+    "HARD": 37,
+    "MEDIUM": 42,
+    "SOFT": 15
+  }
 }

@@ -139,31 +139,59 @@ def holdout_mae(combined):
 
 
 def max_tyre_life(combined):
-    return (combined.groupby('Compound')['TyreLife'].quantile(0.95)
-            .astype(int).to_dict())
+    """{race: {compound: 95th percentile of TyreLife}} from the training laps."""
+    q = combined.groupby(['Race', 'Compound'])['TyreLife'].quantile(0.95).astype(int)
+    out = {}
+    for (race, compound), life in q.items():
+        out.setdefault(race, {})[compound] = int(life)
+    return out
+
+
+def _curve(model, race_num, comp_num, top, stint=1):
+    lives = np.arange(2, top + 1)
+    X = np.column_stack([lives, np.full_like(lives, comp_num),
+                         np.full_like(lives, race_num), np.full_like(lives, stint)])
+    return lives, model.predict(X)
+
+
+def _pairs(race_map, valid_combinations, max_life):
+    """(race, compound, race_num, comp_num, limit) for every valid pair."""
+    inv_race = {v: k for k, v in race_map.items()}
+    inv_comp = {v: k for k, v in COMPOUND_MAP.items()}
+    for race_num, comp_num in sorted(valid_combinations):
+        race, compound = inv_race[race_num], inv_comp[comp_num]
+        yield race, compound, race_num, comp_num, max_life.get(race, {}).get(compound, 0)
 
 
 def monotonicity_failures(model, race_map, valid_combinations, max_life, stints=(1, 2, 3)):
     """(race, compound, stint) where predicted delta drops as tyre_life rises."""
-    inv_race = {v: k for k, v in race_map.items()}
-    inv_comp = {v: k for k, v in COMPOUND_MAP.items()}
     failures = []
-    for race_num, comp_num in sorted(valid_combinations):
-        compound = inv_comp[comp_num]
-        top = max_life.get(compound, 0)
+    for race, compound, race_num, comp_num, top in _pairs(race_map, valid_combinations, max_life):
         if top < 3:
             continue
-        lives = np.arange(2, top + 1)
         for stint in stints:
-            X = np.column_stack([lives, np.full_like(lives, comp_num),
-                                 np.full_like(lives, race_num), np.full_like(lives, stint)])
-            pred = model.predict(X)
+            lives, pred = _curve(model, race_num, comp_num, top, stint)
             drops = np.diff(pred)
             if (drops < -1e-9).any():
                 worst = int(np.argmin(drops))
-                failures.append((inv_race[race_num], compound, stint,
+                failures.append((race, compound, stint,
                                  int(lives[worst]), float(drops[worst])))
     return failures
+
+
+def slope_report(model, race_map, valid_combinations, max_life, low=0.1, high=4.0):
+    """Stint-1 rise from TyreLife 2 to each pair's limit; flags implausibly flat or steep curves."""
+    rows = []
+    for race, compound, race_num, comp_num, top in _pairs(race_map, valid_combinations, max_life):
+        if top < 3:
+            continue
+        _, pred = _curve(model, race_num, comp_num, top)
+        rise = float(pred[-1] - pred[0])
+        flag = f'LOW <{low}s' if rise < low else f'HIGH >{high}s' if rise > high else ''
+        rows.append({'race': race, 'compound': compound, 'limit': top,
+                     'start_s': round(float(pred[0]), 3), 'end_s': round(float(pred[-1]), 3),
+                     'rise_s': round(rise, 3), 'flag': flag})
+    return rows
 
 
 def main():
@@ -186,7 +214,9 @@ def main():
     valid_combinations = set(zip(combined['RaceNum'].astype(int),
                                  combined['CompoundNum'].astype(int)))
     max_life = max_tyre_life(combined)
-    print('MAX_TYRE_LIFE (95th pct):', max_life)
+    print('Max tyre life per (race, compound), 95th pct:')
+    for race, comps in max_life.items():
+        print(f'  {race}: {comps}')
 
     # Production model: fit on every race so the API can serve all of them.
     model = fit(combined[FEATURES].values, combined['LapTimeDelta'].values)
@@ -198,6 +228,13 @@ def main():
             print(f'  {f[0]} {f[1]} stint {f[2]}: drops {f[4]:.3f}s after lap {f[3]}')
         sys.exit('Not exporting a model whose delta falls with tyre age.')
     print('\nMonotonicity check passed for all valid (race, compound) pairs, stints 1-3.')
+
+    slopes = slope_report(model, race_map, valid_combinations, max_life)
+    print('\nSlope check (stint 1, rise from lap 2 to the pair limit):')
+    for r in slopes:
+        print(f"  {r['race']:24s} {r['compound']:6s} limit {r['limit']:2d}  "
+              f"{r['start_s']:6.3f} -> {r['end_s']:6.3f}  rise {r['rise_s']:6.3f}s  {r['flag']}")
+    print(f"Flagged: {sum(1 for r in slopes if r['flag'])} of {len(slopes)}")
 
     joblib.dump(model, 'tire_model.pkl')
     joblib.dump(race_map, 'race_map.pkl')
