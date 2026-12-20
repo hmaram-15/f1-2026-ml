@@ -1,6 +1,7 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import joblib
+import json
 import numpy as np
 import os
 from dotenv import load_dotenv
@@ -25,19 +26,14 @@ constructor_map = joblib.load('constructor_map.pkl')
 
 # Load tire degradation model
 tire_model = joblib.load('tire_model.pkl')
-tire_poly = joblib.load('tire_poly.pkl')
 race_map = joblib.load('race_map.pkl')
 compound_map = joblib.load('compound_map.pkl')
 valid_combinations = joblib.load('valid_combinations.pkl')
 
-# Realistic max TyreLife per compound, based on 95th percentile across 2026 races
-MAX_TYRE_LIFE = {
-    'SOFT': 33,
-    'MEDIUM': 35,
-    'HARD': 37,
-    'INTERMEDIATE': 3,
-    'WET': 0,
-}
+# Max reliable TyreLife per compound: 95th percentile of the training laps,
+# written by tire_analysis.py. Compounds absent from it have no reliable data.
+with open('max_tyre_life.json') as f:
+    MAX_TYRE_LIFE = json.load(f)
 
 
 def fetch_race_context():
@@ -164,8 +160,7 @@ def predict_tire():
         }), 400
     
     features = np.array([[tyre_life, compound_num, race_num, stint]])
-    features_poly = tire_poly.transform(features)
-    delta_pred = tire_model.predict(features_poly)[0]
+    delta_pred = tire_model.predict(features)[0]
     
     return jsonify({
         'compound': compound,

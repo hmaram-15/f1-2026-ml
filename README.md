@@ -9,11 +9,11 @@ Machine learning models for F1 2026 race analysis, served via a Flask API on Ren
 ## Models
 
 ### Model 01 — Tire Degradation (tire_analysis.py)
-Predicts lap time delta from circuit fastest lap based on tyre life, compound, and stint number.
+Predicts the fuel-corrected lap time delta from the circuit's fastest lap based on tyre life, compound, circuit and stint number.
 
-- **Type:** Polynomial regression (degree 2)
-- **Data:** FastF1 lap telemetry — 9 races, 6,144 clean laps (after min-sample filter)
-- **MAE:** 1.112 seconds delta
+- **Type:** Gradient-boosted trees (`HistGradientBoostingRegressor`), constrained to be non-decreasing in TyreLife; circuit and compound are categorical
+- **Data:** FastF1 lap timing for every completed 2026 race that can be loaded (race and lap counts are printed by the script and recorded in `metrics.txt`)
+- **Validation:** whole races are held out (`GroupShuffleSplit` on Race), so the reported MAE is for circuits the model did not train on
 - **Features:** TyreLife, CompoundNum, RaceNum, Stint
 
 **Data filtering methodology:**
@@ -21,11 +21,15 @@ Predicts lap time delta from circuit fastest lap based on tyre life, compound, a
 - `TyreLife > 1` — removes cold out laps
 - 2 standard deviation filter per race/compound — removes outliers from incidents or mechanical issues
 - Finisher filter (`winner_laps - 1`) — excludes DNFs and heavily lapped drivers whose stints don't represent real tyre behaviour
-- **Min-sample filter** — drops any (Race, Compound, TyreLife) combination with fewer than 3 data points, preventing the polynomial regression from fitting noisy 2-point averages that cause non-monotonic degradation curves
+- **Min-sample filter** — drops any (Race, Compound, TyreLife) combination with fewer than 3 data points
 
-**Valid combinations:** Only 22 (RaceNum, CompoundNum) pairs survived all filters across 9 races. The API validates predictions against this set and rejects race/compound combinations with no training data (e.g., Australian Grand Prix + Soft tires, which had only 2 drivers and too few samples per TyreLife bucket).
+**Fuel correction:** Cars get faster as fuel burns off, which hides tyre wear: an uncorrected model predicts that older tyres are faster. For each race, an OLS fit of `LapTimeSeconds ~ C(Driver) + C(Compound) + LapNumber + TyreLife` estimates the per-lap fuel effect (negative, a few hundredths of a second per lap), and that effect is removed before the delta to the fastest lap is computed.
 
-**Key insight:** Lap times are normalized as deltas from each circuit's fastest lap rather than raw times. This removes circuit-to-circuit variation and dropped MAE from ~5.5s to ~1.1s. The min-sample filter further eliminated spurious noise from sparse tail data.
+**Monotonicity check:** before exporting, the script predicts every valid (race, compound) pair across its tyre-life range and refuses to save a model whose delta falls as the tyre ages.
+
+**Valid combinations and tyre-life limits:** The API rejects race/compound pairs with no training data (`valid_combinations.pkl`) and tyre ages above the 95th percentile seen per compound (`max_tyre_life.json`, written by `tire_analysis.py`).
+
+**Key insight:** Lap times are normalized as deltas from each circuit's fastest lap rather than raw times, which removes circuit-to-circuit variation.
 
 ---
 
@@ -68,7 +72,8 @@ Response:
 - Python 3.13
 - FastF1 — lap telemetry and session data
 - pandas — data processing and merging
-- scikit-learn — polynomial features and linear regression
+- scikit-learn — gradient-boosted tire model, validation splits
+- statsmodels — per-race fuel-effect regression (training only)
 - XGBoost — podium classification
 - Flask + flask-cors — REST API
 - joblib — model serialization
@@ -82,7 +87,6 @@ Response:
 tire_analysis.py     # Model 01 — tire degradation
 race_model.py        # Model 02 — podium prediction
 app.py               # Flask API
-predict.py           # Local prediction utility
 requirements.txt
 ```
 
