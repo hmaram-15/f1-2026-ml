@@ -370,6 +370,9 @@ class PredictTireTests(unittest.TestCase):
         self.assertEqual((body['compound'], body['race'], body['tyre_life'], body['stint']),
                          (self.compound, self.race, 5, 1))
         self.assertIsInstance(body['predicted_delta_seconds'], float)
+        self.assertIn("lap-time gap to the race's fastest lap (fuel-corrected)", body['description'])
+        for word in ('wear', 'degradation'):
+            self.assertNotIn(word, body['description'].lower())
 
     def test_compound_is_case_insensitive_and_stint_defaults_to_1(self):
         resp = self.get(compound=self.compound.lower(), stint=None)

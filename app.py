@@ -30,7 +30,7 @@ CORS(app)
 # Load race prediction model. Features: [grid, gap, team_form, champ]
 model = joblib.load('race_model.pkl')
 
-# Load tire degradation model
+# Load tire model: predicted lap-time gap to the race's fastest lap (fuel-corrected)
 tire_model = joblib.load('tire_model.pkl')
 race_map = joblib.load('race_map.pkl')
 compound_map = joblib.load('compound_map.pkl')
@@ -244,7 +244,8 @@ def predict_tire():
         'race': race,
         'tyre_life': tyre_life,
         'stint': stint,
-        'predicted_delta_seconds': round(float(delta_pred), 3)
+        'predicted_delta_seconds': round(float(delta_pred), 3),
+        'description': "Predicted lap-time gap to the race's fastest lap (fuel-corrected), in seconds",
     })
 
 

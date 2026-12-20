@@ -1,4 +1,4 @@
-"""Tire degradation model.
+"""Tire model: predicted lap-time gap to the race's fastest lap (fuel-corrected).
 
 Loads every completed 2026 race from FastF1, removes the fuel-burn effect
 from lap times, and fits a gradient-boosting model of the lap-time delta.

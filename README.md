@@ -8,7 +8,7 @@ Machine learning models for F1 2026 race analysis, served via a Flask API on Ren
 
 ## Models
 
-### Model 01 — Tire Degradation (tire_analysis.py)
+### Model 01 — Tire Model: Lap-Time Gap (tire_analysis.py)
 Predicts the fuel-corrected lap time delta from the circuit's fastest lap based on tyre life, compound, circuit and stint number.
 
 - **Type:** Gradient-boosted trees (`HistGradientBoostingRegressor`), constrained to be non-decreasing in TyreLife; circuit and compound are categorical
@@ -23,7 +23,7 @@ Predicts the fuel-corrected lap time delta from the circuit's fastest lap based 
 - Finisher filter (`winner_laps - 1`) — excludes DNFs and heavily lapped drivers whose stints don't represent real tyre behaviour
 - **Min-sample filter** — drops any (Race, Compound, TyreLife) combination with fewer than 3 data points
 
-**Fuel correction:** Cars get faster as fuel burns off, which hides tyre wear: an uncorrected model predicts that older tyres are faster. For each race, an OLS fit of `LapTimeSeconds ~ C(Driver) + C(Compound) + LapNumber + TyreLife` estimates the per-lap fuel effect (negative, a few hundredths of a second per lap), and that effect is removed before the delta to the fastest lap is computed.
+**Fuel correction:** Cars get faster as fuel burns off, so without a correction older tyres look faster than newer ones. For each race, an OLS fit of `LapTimeSeconds ~ C(Driver) + C(Compound) + LapNumber + TyreLife` estimates the per-lap fuel effect (negative, a few hundredths of a second per lap), and that effect is removed before the delta to the fastest lap is computed.
 
 **Monotonicity check:** before exporting, the script predicts every valid (race, compound) pair across its tyre-life range and refuses to save a model whose delta falls as the tyre ages.
 
@@ -61,7 +61,9 @@ XGBoost binary classifier predicting whether a driver will finish in the top 3.
 
 **Tire data is partial.** Since October 2026 the F1 timing data used by FastF1 requires an F1TV login. The current tire model uses the races available in the local cache (the first part of the season); a full-season retrain is pending. `metrics.txt` records how many races and laps each run used.
 
-**Tire model behaviour.** Lap times are fuel-corrected with a per-race linear estimate, which does not capture traffic at the start of a race, so early-stint deltas can read high. The model is constrained so a tyre never gets faster with age. A large share of the remaining error is pace differences between drivers in the same race, which the features do not describe. The tyre-life limit is set per circuit and compound, so the API does not extrapolate beyond the tyre ages observed at that circuit.
+**Tire model behaviour.** Lap times are fuel-corrected with a per-race linear estimate, which does not capture traffic at the start of a race, so early-stint deltas can read high. The model is constrained so a tyre never gets faster with age. The tyre-life limit is set per circuit and compound, so the API does not extrapolate beyond the tyre ages observed at that circuit.
+
+**Driver pace dominates the target.** About 63% of the variance in the lap-time gap is pace differences between drivers in the same race, which the features (tyre age, compound, circuit, stint) do not describe. A driver-baseline target was tested: removing each driver's pace in the per-race fuel regression and measuring laps against a fresh tyre of the same compound. On the 9 available races it predicted negative values for several circuit/compound pairs, because the fresh-tyre laps came from a different phase of the race than most laps on that compound, where fuel and track-evolution estimates were least reliable. It was not shipped. A full-season retrain, with steadier per-race estimates, could revisit it.
 
 **Team form and the 2027 season.** `team_form` is built from points scored earlier in the same season, so it starts at 0 for every team in round 1 and needs a few rounds to become informative (half-life 3 rounds). For 2027, the options are to carry 2026's final form in as a prior, shrinking it towards equal shares as 2027 rounds arrive, or to start from zero. A 2026 prior will be misleading for any team that changes substantially over the winter, and team names or IDs that change between seasons have to be mapped by hand. The model itself is trained on 2026 only, so it should be retrained once enough 2027 rounds exist.
 
@@ -96,7 +98,7 @@ GET /predict?driver=RUS&grid=1&gap=0.0&constructor=Mercedes&champ=3
 ## Project Structure
 
 ```
-tire_analysis.py     # Model 01 — tire degradation
+tire_analysis.py     # Model 01 — tire model (lap-time gap to fastest lap)
 race_model.py        # Model 02 — podium prediction
 team_form.py         # Rolling team-form feature (shared by training and API)
 jolpica.py           # Jolpica API client (timeouts, pagination limit, rate-limit retry)
