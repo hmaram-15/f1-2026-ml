@@ -4,9 +4,13 @@ import joblib
 import json
 import numpy as np
 import os
+import time
 from dotenv import load_dotenv
 from google import genai
 import requests
+
+import jolpica
+import team_form
 
 load_dotenv()
 gemini_api_key = os.getenv('GEMINI_API_KEY')
@@ -15,14 +19,15 @@ gemini_client = genai.Client(api_key=gemini_api_key) if gemini_api_key else None
 # Store conversations in memory, keyed by session_id
 conversations = {}
 
-JOLPICA_BASE = "https://api.jolpi.ca/ergast/f1"
+JOLPICA_BASE = jolpica.JOLPICA_BASE
+SEASON = 2026
+CACHE_TTL = 600  # seconds; Jolpica data only changes after a session
 
 app = Flask(__name__)
 CORS(app)
 
-# Load race prediction model
+# Load race prediction model. Features: [grid, gap, team_form, champ]
 model = joblib.load('race_model.pkl')
-constructor_map = joblib.load('constructor_map.pkl')
 
 # Load tire degradation model
 tire_model = joblib.load('tire_model.pkl')
@@ -34,6 +39,39 @@ valid_combinations = joblib.load('valid_combinations.pkl')
 # written by tire_analysis.py. Compounds absent from it have no reliable data.
 with open('max_tyre_life.json') as f:
     MAX_TYRE_LIFE = json.load(f)
+
+
+_cache = {}
+
+
+def cached(key, fn, ttl=CACHE_TTL):
+    """Return fn() and reuse it for ttl seconds. Failures are not cached."""
+    now = time.monotonic()
+    hit = _cache.get(key)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    value = fn()
+    _cache[key] = (now, value)
+    return value
+
+
+def season_results():
+    """All completed 2026 race results, one row per driver-race (cached)."""
+    return cached('results', lambda: team_form.results_frame(
+        jolpica.fetch_races(SEASON, 'results')))
+
+
+def current_team_form():
+    """(form by constructorId, lookup from lower-cased name or id to constructorId)."""
+    def build():
+        results = season_results()
+        form = team_form.current_form(results)
+        lookup = {}
+        for cid, name in results[['constructor', 'constructor_name']].drop_duplicates().values:
+            lookup[cid.lower()] = cid
+            lookup[name.lower()] = cid
+        return form, lookup
+    return cached('team_form', build)
 
 
 def fetch_race_context():
@@ -117,17 +155,29 @@ def predict():
     driver = request.args.get('driver')
     grid = int(request.args.get('grid'))
     gap = float(request.args.get('gap'))
-    constructor = request.args.get('constructor')
+    constructor = request.args.get('constructor', '')
     champ = int(request.args.get('champ'))
-    
-    constructor_num = constructor_map.get(constructor, -1)
-    
-    features = np.array([[grid, gap, constructor_num, champ]])
+
+    try:
+        form, lookup = current_team_form()
+    except Exception as e:
+        return jsonify({'error': f'Team form unavailable: {e}'}), 503
+
+    constructor_id = lookup.get(constructor.strip().lower())
+    if constructor_id is None:
+        return jsonify({
+            'error': f'Unknown constructor: {constructor!r}',
+            'valid_constructors': sorted({v for v in lookup.values()}),
+        }), 400
+
+    features = np.array([[grid, gap, float(form.get(constructor_id, 0.0)), champ]])
     podium_prob = model.predict_proba(features)[0][1]
     podium_pred = int(model.predict(features)[0])
     
     return jsonify({
         'driver': driver,
+        'constructor': constructor_id,
+        'team_form': round(float(features[0][2]), 4),
         'podium': podium_pred,
         'probability': round(float(podium_prob), 3)
     })

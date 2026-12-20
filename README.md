@@ -37,11 +37,13 @@ Predicts the fuel-corrected lap time delta from the circuit's fastest lap based 
 XGBoost binary classifier predicting whether a driver will finish in the top 3.
 
 - **Type:** XGBoost classification
-- **Data:** Jolpica F1 API — 7 rounds (Rounds 2–8), 153 training rows
-- **Accuracy:** 87% overall, 60% podium precision/recall
-- **Features:** GridPosition, GapToPole, ConstructorNum, ChampPosition
+- **Data:** Jolpica F1 API — every completed round that has prior standings (round 1 is skipped)
+- **Features:** `[grid, gap, team_form, champ]` — qualifying position, gap to pole (s), rolling team form, championship position before the race
+- **Validation:** chronological — train on the early rounds, test on the last 5. Training rows are weighted towards recent rounds (`0.5 ** ((max_round - round) / 6)`). Holdout metrics and baselines come from `evaluate.py`.
 
-**Data leakage prevention:** Championship standings are always fetched from the round prior to the one being predicted, ensuring the model only sees information available at prediction time.
+**Team form:** each round, every team's share of the points scored is computed; `team_form` is an exponentially weighted mean of those shares (half-life 3 rounds), shifted by one round. This replaces a static constructor ID, which the model could only treat as an arbitrary number, and lets the model follow teams that improve or decline during the season.
+
+**Data leakage prevention:** team form and championship standings only use rounds completed before the race being predicted.
 
 **Why 2026 only:** The 2026 regulation cycle is a full reset — constructor performance hierarchies from 2023–2025 are irrelevant and would actively mislead the model.
 
@@ -49,21 +51,13 @@ XGBoost binary classifier predicting whether a driver will finish in the top 3.
 
 ## API
 
-The Flask API (`app.py`) is deployed on Render and exposes a single prediction endpoint:
+The Flask API (`app.py`) is deployed on Render.
 
 ```
 GET /predict?driver=RUS&grid=1&gap=0.0&constructor=Mercedes&champ=3
 ```
 
-Response:
-
-```json
-{
-  "driver": "RUS",
-  "podium": 1,
-  "probability": 0.648
-}
-```
+`constructor` accepts the Jolpica name (`Mercedes`, `Haas F1 Team`) or id (`haas`). The server computes that team's current form from Jolpica (cached for 10 minutes); an unknown constructor returns 400. The response has `driver`, `constructor`, `team_form`, `podium` (0/1) and `probability`.
 
 ---
 
@@ -86,6 +80,8 @@ Response:
 ```
 tire_analysis.py     # Model 01 — tire degradation
 race_model.py        # Model 02 — podium prediction
+team_form.py         # Rolling team-form feature (shared by training and API)
+jolpica.py           # Jolpica API client (timeouts, pagination limit, rate-limit retry)
 app.py               # Flask API
 requirements.txt
 ```

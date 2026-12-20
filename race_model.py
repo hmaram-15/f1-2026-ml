@@ -1,177 +1,119 @@
-from xgboost import XGBClassifier
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score, classification_report
-import joblib
-import requests
-import pandas as pd
+"""Podium model: XGBoost on [grid, gap, team_form, champ].
 
-JOLPICA_BASE = "https://api.jolpi.ca/ergast/f1"
-ROUNDS = None  # set dynamically at runtime
+Every feature uses only information available before the race:
+- grid, gap: qualifying for that round
+- team_form: EWM of the team's share of points in earlier rounds
+- champ: championship position after the previous completed round
+
+Rounds without prior standings (round 1) are skipped.
+Validation is chronological: the last N_TEST_ROUNDS rounds are held out.
+"""
+import os
+import time
+
+import joblib
+import numpy as np
+import pandas as pd
+from xgboost import XGBClassifier
+
+import jolpica
+from team_form import add_team_form, results_frame
+
+SEASON = 2026
+FEATURES = ['grid', 'gap', 'team_form', 'champ']
+N_TEST_ROUNDS = 5
+WEIGHT_HALFLIFE = 6  # rounds
+DATA_PATH = os.path.join('cache', f'race_data_{SEASON}.csv')
 
 
 def time_to_seconds(time_str):
-    if time_str is None:
-        return None
-    if ':' not in time_str:
+    if not time_str or ':' not in time_str:
         return None
     minutes, seconds = time_str.split(':')
     return int(minutes) * 60 + float(seconds)
 
-def get_completed_rounds():
-    """Ask Jolpica how many 2026 races have results so far."""
-    rounds = set()
-    offset = 0
-    limit = 100
-    
-    while True:
-        url = f"{JOLPICA_BASE}/2026/results.json?limit={limit}&offset={offset}"
-        response = requests.get(url)
-        data = response.json()
-        
-        races = data['MRData']['RaceTable']['Races']
-        for r in races:
-            rounds.add(int(r['round']))
-        
-        total = int(data['MRData']['total'])
-        offset += limit
-        
-        if offset >= total:
-            break
-    
-    return sorted(rounds)
 
-def get_qualifying(round_num):
-    url = f"{JOLPICA_BASE}/2026/{round_num}/qualifying.json"
-    response = requests.get(url)
-    data = response.json()
-    
-    results = data['MRData']['RaceTable']['Races'][0]['QualifyingResults']
-    
+def qualifying_frame(races):
     rows = []
-    for r in results:
-        q1 = time_to_seconds(r.get('Q1'))
-        q2 = time_to_seconds(r.get('Q2'))
-        q3 = time_to_seconds(r.get('Q3'))
-        
-        times = [t for t in [q1, q2, q3] if t is not None]
-        best_time = min(times)
-        
-        rows.append({
-            'Round': round_num,
-            'Driver': r['Driver']['code'],
-            'Constructor': r['Constructor']['name'],
-            'GridPosition': int(r['position']),
-            'BestQualiTime': best_time,
-        })
-    
+    for rnd, race in races.items():
+        for q in race['QualifyingResults']:
+            times = [time_to_seconds(q.get(k)) for k in ('Q1', 'Q2', 'Q3')]
+            times = [t for t in times if t is not None]
+            rows.append({
+                'round': rnd,
+                'driver_id': q['Driver']['driverId'],
+                'grid': int(q['position']),
+                'best_quali': min(times) if times else np.nan,
+            })
     df = pd.DataFrame(rows)
-    pole_time = df['BestQualiTime'].min()
-    df['GapToPole'] = df['BestQualiTime'] - pole_time
-    
+    df['gap'] = df['best_quali'] - df.groupby('round')['best_quali'].transform('min')
     return df
 
 
-def get_standings(round_num):
-    if round_num == 1:
-        return None
-    
-    prior_round = round_num - 1
-    url = f"{JOLPICA_BASE}/2026/{prior_round}/driverStandings.json"
-    response = requests.get(url)
-    data = response.json()
-    
-    standings_list = data['MRData']['StandingsTable']['StandingsLists']
-    
-    if len(standings_list) == 0:
-        return None
-    
-    standings = standings_list[0]['DriverStandings']
-    
+def standings_frame(season, rounds):
+    """Championship position going into each round (after the previous completed round)."""
     rows = []
-    for s in standings:
-        if 'position' not in s:
-            print(f"Round {round_num} — bad entry:", s)
-            continue
-        rows.append({
-            'Round': round_num,
-            'Driver': s['Driver']['code'],
-            'ChampPosition': int(s['position']),
-        })
-    
+    for prev, rnd in zip(rounds, rounds[1:]):
+        time.sleep(0.5)  # stay under Jolpica's burst limit
+        data = jolpica.get_json(f"{season}/{prev}/driverStandings.json")
+        lists = data['MRData']['StandingsTable']['StandingsLists']
+        for s in (lists[0]['DriverStandings'] if lists else []):
+            if 'position' in s:
+                rows.append({'round': rnd, 'driver_id': s['Driver']['driverId'],
+                             'champ': int(s['position'])})
     return pd.DataFrame(rows)
 
 
-def get_race_results(round_num):
-    url = f"{JOLPICA_BASE}/2026/{round_num}/results.json"
-    response = requests.get(url)
-    data = response.json()
-    
-    results = data['MRData']['RaceTable']['Races'][0]['Results']
-    
-    rows = []
-    for r in results:
-        rows.append({
-            'Round': round_num,
-            'Driver': r['Driver']['code'],
-            'FinishPosition': int(r['position']),
-        })
-    
-    return pd.DataFrame(rows)
+def build_dataset(season=SEASON):
+    results = results_frame(jolpica.fetch_races(season, 'results'))
+    quali = qualifying_frame(jolpica.fetch_races(season, 'qualifying'))
+    rounds = sorted(results['round'].unique())
+    standings = standings_frame(season, rounds)
+
+    df = (results.merge(quali, on=['round', 'driver_id'])
+                 .merge(standings, on=['round', 'driver_id']))
+    df = add_team_form(df, results)
+
+    missing_gap = df['gap'].isna().sum()
+    if missing_gap:
+        print(f'Dropping {missing_gap} rows with no qualifying time')
+        df = df.dropna(subset=['gap'])
+
+    df['podium'] = (df['position'] <= 3).astype(int)
+    return df.sort_values(['round', 'grid']).reset_index(drop=True)
 
 
-if __name__ == "__main__":
-    ROUNDS = get_completed_rounds()
-    print(f"Completed rounds detected: {ROUNDS}")
-    
-    all_data = []
-    
-    for round_num in ROUNDS:
-        print(f"Processing round {round_num}...")
-        
-        quali_df = get_qualifying(round_num)
-        race_df = get_race_results(round_num)
-        standings_df = get_standings(round_num)
-        
-        if standings_df is None:
-            print(f"Skipping round {round_num} — no standings available")
-            continue
-        
-        merged = pd.merge(quali_df, race_df, on=['Round', 'Driver'])
-        merged = pd.merge(merged, standings_df, on=['Round', 'Driver'])
-        
-        all_data.append(merged)
-    
-    final_df = pd.concat(all_data, ignore_index=True)
-    
-    constructor_map = {name: i for i, name in enumerate(final_df['Constructor'].unique())}
-    final_df['ConstructorNum'] = final_df['Constructor'].map(constructor_map)
-    
-    final_df['Podium'] = (final_df['FinishPosition'] <= 3).astype(int)
-    final_df['Winner'] = (final_df['FinishPosition'] == 1).astype(int)
-    
-    print(final_df['Podium'].value_counts())
-    print(final_df['Winner'].value_counts())
-    print(f"\nTotal rows: {len(final_df)}")
+def chronological_split(df, n_test=N_TEST_ROUNDS):
+    test_rounds = sorted(df['round'].unique())[-n_test:]
+    test = df['round'].isin(test_rounds)
+    return df[~test], df[test]
 
-    # Define features and target
-    features = ['GridPosition', 'GapToPole', 'ConstructorNum', 'ChampPosition']
-    X = final_df[features].values
-    y = final_df['Podium'].values
-    
-    # Train/test split
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-    
-    # Train XGBoost
+
+def recency_weights(rounds, halflife=WEIGHT_HALFLIFE):
+    return 0.5 ** ((rounds.max() - rounds) / halflife)
+
+
+def train(df, halflife=WEIGHT_HALFLIFE):
     model = XGBClassifier(n_estimators=100, max_depth=3, random_state=42)
-    model.fit(X_train, y_train)
-    
-    # Evaluate
-    y_pred = model.predict(X_test)
-    print("\nAccuracy:", accuracy_score(y_test, y_pred))
-    print("\nClassification Report:")
-    print(classification_report(y_test, y_pred))
-    
-    # Save model
+    model.fit(df[FEATURES].values, df['podium'].values,
+              sample_weight=recency_weights(df['round'], halflife).values)
+    return model
+
+
+def main():
+    df = build_dataset()
+    os.makedirs('cache', exist_ok=True)
+    df.to_csv(DATA_PATH, index=False)
+
+    rounds = sorted(df['round'].unique())
+    print(f'Rounds with features: {rounds[0]}-{rounds[-1]} ({len(rounds)} rounds), rows: {len(df)}')
+    print(f"Podium rate: {df['podium'].mean():.3f}")
+
+    # Production model: all rounds, weighted towards the most recent.
+    model = train(df)
     joblib.dump(model, 'race_model.pkl')
-    joblib.dump(constructor_map, 'constructor_map.pkl')
-    print("\nModel saved to race_model.pkl")
+    print(f'Saved race_model.pkl and {DATA_PATH}. Run evaluate.py for holdout metrics.')
+
+
+if __name__ == '__main__':
+    main()
