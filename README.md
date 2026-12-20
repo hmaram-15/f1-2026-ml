@@ -49,6 +49,24 @@ XGBoost binary classifier predicting whether a driver will finish in the top 3.
 
 ---
 
+## Methodology and limits
+
+**Season-only models.** Both models are trained on 2026 data only. The 2026 regulations reset the competitive order, so earlier seasons would teach the wrong team hierarchy. The cost is a small dataset: one season gives roughly 20 rows per round for the podium model, and one race per circuit for the tire model.
+
+**Chronological holdout for the podium model.** The model is trained on the early rounds and tested on the last 5, so every test prediction is made with information that existed before that race. A random split would let the model learn from later rounds and score itself on earlier ones. Recency weights favour recent rounds in training, because team performance drifts during a season.
+
+**Small holdout.** Five rounds is about a hundred driver-races and only around fifteen podiums. A change of one or two predictions moves precision and recall by several points, so differences between model variants of that size are not meaningful. `evaluate.py` reports the model next to two baselines ("always no podium" and "podium if grid <= 3"); about one driver in seven finishes on the podium, so accuracy is only informative relative to the first baseline.
+
+**Race-grouped holdout for the tire model.** Whole races are held out, so the error measures how the model does on a circuit it has not seen. Each circuit appears once per season, so this is the realistic setting for predicting a future race.
+
+**Tire data is partial.** Since October 2026 the F1 timing data used by FastF1 requires an F1TV login. The current tire model uses the races available in the local cache (the first part of the season); a full-season retrain is pending. `metrics.txt` records how many races and laps each run used.
+
+**Tire model behaviour.** Lap times are fuel-corrected with a per-race linear estimate, which does not capture traffic at the start of a race, so early-stint deltas can read high. The model is constrained so a tyre never gets faster with age. A large share of the remaining error is pace differences between drivers in the same race, which the features do not describe. The tyre-life limit is set per compound across all circuits, so some circuits allow ages beyond what was observed there; predictions in that range are flat extrapolations.
+
+**Team form and the 2027 season.** `team_form` is built from points scored earlier in the same season, so it starts at 0 for every team in round 1 and needs a few rounds to become informative (half-life 3 rounds). For 2027, the options are to carry 2026's final form in as a prior, shrinking it towards equal shares as 2027 rounds arrive, or to start from zero. A 2026 prior will be misleading for any team that changes substantially over the winter, and team names or IDs that change between seasons have to be mapped by hand. The model itself is trained on 2026 only, so it should be retrained once enough 2027 rounds exist.
+
+---
+
 ## API
 
 The Flask API (`app.py`) is deployed on Render.
