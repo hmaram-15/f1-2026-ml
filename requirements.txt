@@ -1,7 +1,7 @@
 flask
 flask-cors
-xgboost
-scikit-learn
+xgboost==3.3.0
+scikit-learn==1.8.0
 pandas
 requests
 joblib
