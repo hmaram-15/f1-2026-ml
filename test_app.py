@@ -443,6 +443,8 @@ class ChatPromptTests(unittest.TestCase):
 
     def setUp(self):
         app.conversations.clear()
+        app._chat_hits.clear()
+        app._chat_day.clear()
         self.client = app.app.test_client()
 
     def test_system_prompt_rules(self):
@@ -469,6 +471,53 @@ class ChatPromptTests(unittest.TestCase):
         with mock.patch.object(app, 'gemini_api_key', 'test-key'):
             resp = self.client.post('/chat', json={'session_id': 's2'})
         self.assertEqual(resp.status_code, 400)
+
+    def post(self, body, ip='1.1.1.1'):
+        fake = mock.Mock()
+        fake.models.generate_content.return_value = mock.Mock(text='answer')
+        with mock.patch.object(app, 'gemini_api_key', 'test-key'), \
+             mock.patch.object(app, 'gemini_client', fake), \
+             mock.patch.object(app, 'fetch_race_context', return_value='CTX'):
+            resp = self.client.post('/chat', json=body, headers={'X-Forwarded-For': ip})
+        return resp, fake
+
+    def test_bad_bodies_never_reach_gemini(self):
+        for body in ([], {'message': 5}, {'message': '  '}, {'message': 'x' * 501},
+                     {'message': 'hi', 'session_id': ['a']}):
+            resp, fake = self.post(body)
+            self.assertEqual(resp.status_code, 400, body)
+            fake.models.generate_content.assert_not_called()
+
+    def test_per_visitor_limit(self):
+        for _ in range(app.CHAT_PER_MINUTE):
+            self.assertEqual(self.post({'message': 'hi'})[0].status_code, 200)
+        resp, fake = self.post({'message': 'hi'})
+        self.assertEqual(resp.status_code, 429)
+        fake.models.generate_content.assert_not_called()
+        self.assertEqual(self.post({'message': 'hi'}, ip='2.2.2.2')[0].status_code, 200)
+
+    def test_limits_reset_with_time(self):
+        for i in range(app.CHAT_PER_DAY):
+            self.assertTrue(app.chat_allowed(f'ip{i}', now=0))
+        self.assertFalse(app.chat_allowed('new', now=120))
+        self.assertTrue(app.chat_allowed('new', now=86400))
+
+    def test_history_is_capped_and_starts_with_user(self):
+        for i in range(15):
+            _, fake = self.post({'message': f'q{i}', 'session_id': 's'}, ip=str(i))
+            sent = fake.models.generate_content.call_args.kwargs['contents']
+            self.assertEqual(sent[0]['role'], 'user')
+        self.assertEqual(len(app.conversations['s']), app.MAX_TURNS)
+
+    def test_gemini_error_is_not_leaked(self):
+        fake = mock.Mock()
+        fake.models.generate_content.side_effect = RuntimeError('secret detail')
+        with mock.patch.object(app, 'gemini_api_key', 'k'), mock.patch.object(app, 'gemini_client', fake), \
+             mock.patch.object(app, 'fetch_race_context', return_value='CTX'):
+            resp = self.client.post('/chat', json={'message': 'hi', 'session_id': 'e'})
+        self.assertEqual(resp.status_code, 502)
+        self.assertNotIn('secret', resp.get_data(as_text=True))
+        self.assertEqual(app.conversations['e'], [])
 
 
 if __name__ == '__main__':

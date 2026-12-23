@@ -6,6 +6,7 @@ import math
 import numpy as np
 import os
 import time
+from collections import OrderedDict, deque
 from dotenv import load_dotenv
 from google import genai
 import requests
@@ -18,14 +19,40 @@ gemini_api_key = os.getenv('GEMINI_API_KEY')
 gemini_client = genai.Client(api_key=gemini_api_key) if gemini_api_key else None
 
 # Store conversations in memory, keyed by session_id
-conversations = {}
+conversations = OrderedDict()
+MAX_SESSIONS = 200         # oldest conversation is dropped past this
+MAX_TURNS = 12             # messages kept per conversation, user and model
+MAX_MESSAGE_CHARS = 500
+
+# /chat spends Gemini quota, so it is limited per visitor and overall.
+# Counts live in memory: they are per worker process and reset on restart.
+CHAT_PER_MINUTE = 6        # per IP address
+CHAT_PER_DAY = 300         # all visitors together
+_chat_hits = {}
+_chat_day = deque()
+
+
+def chat_allowed(ip, now=None):
+    """Record one chat request; False if the visitor or the whole site is over its limit."""
+    now = time.monotonic() if now is None else now
+    while _chat_day and now - _chat_day[0] >= 86400:
+        _chat_day.popleft()
+    for key in [k for k, hits in _chat_hits.items() if now - hits[-1] >= 60]:
+        del _chat_hits[key]
+    recent = [t for t in _chat_hits.get(ip, []) if now - t < 60]
+    if len(recent) >= CHAT_PER_MINUTE or len(_chat_day) >= CHAT_PER_DAY:
+        return False
+    _chat_hits[ip] = recent + [now]
+    _chat_day.append(now)
+    return True
 
 JOLPICA_BASE = jolpica.JOLPICA_BASE
 SEASON = 2026
 CACHE_TTL = 600  # seconds; Jolpica data only changes after a session
 
 app = Flask(__name__)
-CORS(app)
+app.config['MAX_CONTENT_LENGTH'] = 16 * 1024
+CORS(app, origins=os.getenv('ALLOWED_ORIGINS', 'https://f1-2026-analytics.netlify.app').split(','))
 
 # Load race prediction model. Features: [grid, gap, team_form, champ]
 model = joblib.load('race_model.pkl')
@@ -254,15 +281,29 @@ def chat():
     if not gemini_api_key:
         return jsonify({'error': 'Gemini API key not configured'}), 500
     
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Send a JSON object with a message'}), 400
     user_message = data.get('message')
     session_id = data.get('session_id', 'default')
-    
-    if not user_message:
+
+    if not isinstance(user_message, str) or not user_message.strip():
         return jsonify({'error': 'No message provided'}), 400
-    
+    if len(user_message) > MAX_MESSAGE_CHARS:
+        return jsonify({'error': f'Questions can be up to {MAX_MESSAGE_CHARS} characters'}), 400
+    if not isinstance(session_id, str) or len(session_id) > 64:
+        return jsonify({'error': 'Invalid session_id'}), 400
+
+    # Render's proxy puts the visitor's address first in X-Forwarded-For
+    ip = request.headers.get('X-Forwarded-For', request.remote_addr or '').split(',')[0].strip()
+    if not chat_allowed(ip):
+        return jsonify({'error': 'Too many questions right now. Wait a minute and try again.'}), 429
+
     if session_id not in conversations:
         conversations[session_id] = []
+        while len(conversations) > MAX_SESSIONS:
+            conversations.popitem(last=False)
+    history = conversations[session_id]
     
     race_context = fetch_race_context()
     
@@ -278,28 +319,30 @@ Rules:
 
 Answer the user's question about F1 2026 based on this data and your general F1 knowledge, following the rules above."""
     
-    conversations[session_id].append({
+    history.append({
         'role': 'user',
         'parts': [{'text': f"{system_context}\n\nUser question: {user_message}"}]
     })
-    
+
     try:
         response = gemini_client.models.generate_content(
-        model='gemini-2.5-flash',
-        contents=conversations[session_id]
-)
-        
-        conversations[session_id].append({
-            'role': 'model',
-            'parts': [{'text': response.text}]
-        })
-        
-        return jsonify({
-            'response': response.text,
-            'context_used': race_context[:200]
-        })
-    except Exception as e:
-        return jsonify({'error': f'Gemini API error: {str(e)}'}), 500
+            model='gemini-2.5-flash',
+            contents=history[-(MAX_TURNS - 1):]
+        )
+        if not response.text:
+            raise ValueError('empty response')
+    except Exception:
+        history.pop()  # keep user and model turns alternating
+        app.logger.exception('Gemini request failed')
+        return jsonify({'error': 'The AI service could not answer. Try again shortly.'}), 502
+
+    history.append({'role': 'model', 'parts': [{'text': response.text}]})
+    del history[:-MAX_TURNS]
+
+    return jsonify({
+        'response': response.text,
+        'context_used': race_context[:200]
+    })
 
 
 @app.route('/races', methods=['GET'])
@@ -313,4 +356,4 @@ def compounds():
 
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=os.getenv('FLASK_DEBUG') == '1')
